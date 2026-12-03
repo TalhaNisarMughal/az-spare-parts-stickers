@@ -1,4 +1,4 @@
-import { Package, Search, Truck, UserCog, Users } from 'lucide-react'
+import { Package, Search, ShoppingCart, Truck, UserCog, Users } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import api, { apiError, fmtDay, fmtMoney } from '../api/client'
@@ -7,6 +7,7 @@ import CustomerLedger from '../components/ledgers/CustomerLedger'
 import ItemLedger from '../components/ledgers/ItemLedger'
 import LedgerFilters from '../components/ledgers/LedgerFilters'
 import LedgerPdfModal from '../components/ledgers/LedgerPdfModal'
+import PurchaseLedger from '../components/ledgers/PurchaseLedger'
 import SalesmanLedger from '../components/ledgers/SalesmanLedger'
 import SupplierLedger from '../components/ledgers/SupplierLedger'
 import ReceiptModal from '../components/ReceiptModal'
@@ -18,7 +19,11 @@ const ALL_TABS = [
   { key: 'salesman', label: 'Salesman Ledger', icon: UserCog },
   { key: 'item', label: 'Item Ledger', icon: Package },
   { key: 'supplier', label: 'Supplier Ledger', icon: Truck, admin: true },
+  { key: 'purchases', label: 'Purchase Ledger', icon: ShoppingCart, admin: true },
 ]
+
+// The purchase ledger needs no subject: "all suppliers" is its default scope.
+const ALL = 'all'
 
 const EMPTY_FILTERS = { q: '', dateFrom: '', dateTo: '', status: '', customerCode: '', salesman: '' }
 
@@ -29,7 +34,7 @@ export default function Ledgers() {
   const [params, setParams] = useSearchParams()
 
   const tab = TABS.some((t) => t.key === params.get('tab')) ? params.get('tab') : 'customer'
-  const selected = params.get('id') || ''
+  const selected = params.get('id') || (tab === 'purchases' ? ALL : '')
 
   const [directory, setDirectory] = useState({ customers: [], salesmen: [], items: [], suppliers: [] })
   const [receipt, setReceipt] = useState(null)
@@ -62,6 +67,7 @@ export default function Ledgers() {
   const openCustomer = (code) => go('customer', code)
   const openSalesman = (name) => go('salesman', name)
   const openItem = (barcode) => go('item', barcode)
+  const openSupplier = (id) => go('supplier', String(id))
 
   // Filters that only make sense for one ledger are cleared when the subject
   // changes, so a stale "only customer X" never silently narrows a new report.
@@ -84,6 +90,7 @@ export default function Ledgers() {
       ...(tab === 'salesman' ? { name: selected } : {}),
       ...(tab === 'item' ? { barcode: selected } : {}),
       ...(tab === 'supplier' ? { id: selected } : {}),
+      ...(tab === 'purchases' && selected !== ALL ? { supplier_id: selected } : {}),
     }),
     [tab, selected, filters]
   )
@@ -158,6 +165,29 @@ export default function Ledgers() {
           danger: s.outstanding > 0,
         }))
 
+    if (tab === 'purchases') {
+      const sups = directory.suppliers || []
+      const all = {
+        id: ALL,
+        title: 'All suppliers',
+        sub: `${sups.length} supplier(s)`,
+        meta: `${sups.reduce((a, s) => a + s.purchases, 0)} purchase(s) all time`,
+        value: fmtMoney(sups.reduce((a, s) => a + (s.outstanding || 0), 0)),
+        danger: sups.some((s) => s.outstanding > 0),
+      }
+      const rows = sups
+        .filter((s) => match(s.name, s.phone))
+        .map((s) => ({
+          id: String(s.id),
+          title: s.name,
+          sub: s.phone || '—',
+          meta: `${s.purchases} purchase(s) · ${fmtDay(s.last_purchase)}`,
+          value: fmtMoney(s.total_bought),
+          danger: false,
+        }))
+      return needle ? rows : [all, ...rows]
+    }
+
     return directory.items
       .filter((i) => match(i.stock_name, i.stock_barcode))
       .map((i) => ({
@@ -190,13 +220,28 @@ export default function Ledgers() {
       title: `Supplier ledger — ${data?.supplier?.name || ''}`,
       filename: `supplier-ledger-${selected}.pdf`,
     },
+    purchases: {
+      url: '/ledgers/purchases/pdf',
+      title: `Purchase ledger — ${data?.scope || ''}`,
+      filename: `purchase-ledger-${selected === ALL ? 'all-suppliers' : selected}.pdf`,
+    },
   }[tab]
 
   const customerOptions = directory.customers
   const salesmanOptions = directory.salesmen
 
+  // One calendar day = From and To set to the same date.
+  const dayValue = filters.dateFrom && filters.dateFrom === filters.dateTo ? filters.dateFrom : ''
+  const pickDay = (day) => setFilters((f) => ({ ...f, dateFrom: day, dateTo: day }))
+
   const extraFilters = (
     <>
+      {tab === 'purchases' && (
+        <label className="filter-field">
+          <span>Single day</span>
+          <input type="date" value={dayValue} onChange={(e) => pickDay(e.target.value)} />
+        </label>
+      )}
       {tab === 'salesman' && (
         <label className="filter-field">
           <span>Customer</span>
@@ -248,7 +293,7 @@ export default function Ledgers() {
     </>
   )
 
-  const subjectNoun = { customer: 'customer', salesman: 'salesman', item: 'item', supplier: 'supplier' }[tab]
+  const subjectNoun = { customer: 'customer', salesman: 'salesman', item: 'item', supplier: 'supplier', purchases: 'supplier' }[tab]
 
   return (
     <div className="page">
@@ -269,7 +314,7 @@ export default function Ledgers() {
             <button
               key={t.key}
               className={tab === t.key ? 'active' : ''}
-              onClick={() => go(t.key, '')}
+              onClick={() => go(t.key, t.key === 'purchases' ? ALL : '')}
             >
               <Icon size={15} /> {t.label}
             </button>
@@ -324,6 +369,8 @@ export default function Ledgers() {
                   'Where this item went — which customers bought it, in what quantity, and what it earned.'}
                 {tab === 'supplier' &&
                   'Everything you bought from this supplier, every payment you made, and what you still owe.'}
+                {tab === 'purchases' &&
+                  'Every lot of stock you bought — pick a day, a month or a supplier to see exactly what was bought and when.'}
               </p>
             </div>
           ) : (
@@ -343,7 +390,9 @@ export default function Ledgers() {
                         ? 'Search customer, item, barcode or bill ID…'
                         : tab === 'supplier'
                           ? 'Search item, barcode or note…'
-                          : 'Search customer, code, phone or salesman…'
+                          : tab === 'purchases'
+                            ? 'Search supplier, item, barcode or note…'
+                            : 'Search customer, code, phone or salesman…'
                   }
                 />
               </div>
@@ -391,6 +440,16 @@ export default function Ledgers() {
                       onPrint={() => setShowPdf(true)}
                       onOpenItem={openItem}
                       onOpenReceipt={(p) => setReceipt(p)}
+                    />
+                  )}
+                  {tab === 'purchases' && (
+                    <PurchaseLedger
+                      data={data}
+                      onPrint={() => setShowPdf(true)}
+                      onOpenItem={openItem}
+                      onOpenSupplier={(id) => go('purchases', String(id))}
+                      onOpenReceipt={(p) => setReceipt(p)}
+                      onPickDay={pickDay}
                     />
                   )}
                 </div>

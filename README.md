@@ -1,6 +1,6 @@
 # Mughal Sticker — Store & Ledger System
 
-A complete business management app for Mughal Sticker: customers, store inventory with cost tracking, suppliers and purchases, bill generation with PDF slips, running ledgers (customer, salesman, item, supplier), daily expenses, and an admin profit dashboard.
+A complete business management app for Mughal Sticker: customers, store inventory with cost tracking, suppliers and purchases, bill generation with PDF slips, running ledgers (customer, salesman, item, supplier, purchases), daily expenses, personal loans with reminders, and an admin profit dashboard.
 
 **Stack:** React (Vite) · FastAPI (Python) · Neon PostgreSQL
 
@@ -42,7 +42,7 @@ Then open **http://localhost:5173**.
 
 | Role | Email | Password | Sees |
 |---|---|---|---|
-| Admin | `ADMIN_EMAIL` | `ADMIN_PASSWORD` | Everything, including the money-sensitive side: Dashboard, cost prices & profit, Purchases, Suppliers, Supplier ledger, Payables, Expenses |
+| Admin | `ADMIN_EMAIL` | `ADMIN_PASSWORD` | Everything, including the money-sensitive side: Dashboard, cost prices & profit, Purchases, Suppliers, Supplier & Purchase ledgers, Payables, Expenses, Loans |
 | User | `USER_EMAIL` | `USER_PASSWORD` | Customers, Store (qty & selling price only), Bills & Ledger, Customer/Salesman/Item ledgers, Receivables (record receivings; undo is admin-only) |
 
 These two accounts are created from `backend/.env` **the first time the app starts on an empty database**. After that, accounts are managed in the app (**Settings**): names, emails, roles, passwords and profile pictures — the `.env` values are never re-applied, so changing them later has no effect on existing accounts.
@@ -102,7 +102,13 @@ Four complete track records, each filterable and printable. Reachable from the *
 
 **Supplier ledger** (admin) — the customer ledger turned around: purchases are debits (what you owe), payments are credits, with a true running balance, every lot bought, and a summary of what you buy from them.
 
-**Filters (all ledgers):** free-text search, quick ranges (this/last month, last 7/30 days, this/last year), a month picker, explicit From/To dates, and open/closed status. The salesman ledger adds a customer filter; the item ledger adds both customer and salesman filters.
+**Purchase ledger** (admin) — the complete history of everything you have bought, in one running account. Open it on **All suppliers** or pick one supplier from the list on the left. Answers "what did I buy, from whom, and when" without remembering any dates:
+- **Single day** filter (or the Day-by-day table — click any date) shows exactly the purchases and payments of that date, with the balance owed before and after.
+- Month picker, quick ranges and From/To for longer periods; status filter for owed / paid lots; search by supplier, item, barcode or note.
+- Breakdowns for the period: day by day, by supplier (click a name to narrow to them) and by item.
+- Every purchase row links to the item ledger, the supplier, and its receipt; **Preview / Print PDF** builds a landscape report from the active filters.
+
+**Filters (all ledgers):** free-text search, quick ranges (this/last month, last 7/30 days, last/this year), a month picker, explicit From/To dates, and open/closed status. The salesman ledger adds a customer filter; the item ledger adds both customer and salesman filters; the purchase ledger adds a single-day picker.
 
 **PDF:** every ledger has a **Preview / Print PDF** button — a landscape report built live from whatever filters are active, previewed in the app with Print and Download.
 
@@ -126,6 +132,15 @@ Open a supplier and press **Pay supplier** to record an amount against the accou
 - Log day-to-day business spending: date, category (preset list + your own), amount, paid to, note, optional receipt.
 - Filter by category and date range; totals and a per-category breakdown for the chosen period.
 
+### Loans (admin only)
+Personal cash loans, kept **completely apart from the business books** — nothing here touches sales, purchases, expenses, cash in hand or profit.
+
+- Two kinds of record: **I lent** (someone owes you) and **I borrowed** (you owe someone). Each has the person's name and phone, the cash amount, the date it changed hands (manual, can be back-dated), an optional **return-by date**, and a note.
+- **Repayments** are recorded one by one with their own dates, so a loan can be returned in instalments; the running balance comes down and the loan closes itself when it reaches zero. A repayment can be undone.
+- **Reminders** are automatic from the return-by date: a loan is **overdue** once that day has passed and **due soon** when it falls within the next 7 days. They appear as a count badge on the **Loans** entry in the sidebar (red when something is overdue), as a Reminders panel at the top of the Loans page, and as a *Personal loans* panel on the Dashboard. The badge refreshes when the app regains focus and every few minutes.
+- Filters: person (dropdown of everyone you have dealt with), lent/borrowed, open/settled, overdue/due soon, loan-date range and free-text search. The **By person** table totals what each person owes you and what you owe them.
+- Headline cards: people owe you, you owe people, your net position, and how many reminders are pending.
+
 ### Dashboard (admin only)
 - **Money is hidden by default** (blurred) — the *Show finances* button reveals it for the current visit.
 - **Period filter**: Today, Yesterday, This week, This month, Last month, This year, Last year, All time, or a custom range. Every figure and list below follows it.
@@ -134,6 +149,7 @@ Open a supplier and press **Pay supplier** to record an amount against the accou
 - **Is the business growing?** — Sales, gross profit, net profit and expenses over time (daily / weekly / monthly / yearly).
 - What sold, where the money went (expenses by category), bills, top customers and a low-stock watch list, all for the chosen period.
 - Profit is counted on the **sale date** (when billed), not when the customer pays. Bills sold before a cost price was set fall back to the item's current cost; the dashboard warns when a period contains lines with no cost at all.
+- **Personal loans** panel: overdue and due-soon loans with what is owed each way. It is shown separately and is **not** included in any business figure.
 
 ### Settings
 - **My profile** — your name, sign-in email and profile picture (shown at the top right with your role).
@@ -159,7 +175,7 @@ az-spare-parts-stickers/
 │   │   ├── database.py        # engine/session (Neon-friendly pooling)
 │   │   ├── models/            # SQLAlchemy models
 │   │   ├── schemas/           # Pydantic request validation
-│   │   ├── routers/           # auth, customers, stock, bills, ledgers, dashboard
+│   │   ├── routers/           # auth, customers, stock, bills, ledgers, loans, dashboard
 │   │   └── utils/             # CSV/Excel import, PDF slips, ledger reports, serializers
 │   ├── generated_bills/       # PDF slips live here (auto-created)
 │   ├── init_db.py             # applies schema + seeds the two accounts

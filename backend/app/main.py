@@ -15,6 +15,7 @@ from .routers import (
     dashboard,
     expenses,
     ledgers,
+    loans,
     payables,
     purchases,
     receipts,
@@ -69,7 +70,7 @@ app = FastAPI(
     version="1.0.0",
     description=(
         "Customers, Store inventory, Purchases & Suppliers, Bills & Ledger, "
-        "Expenses, and Dashboard analytics."
+        "Expenses, personal Loans, and Dashboard analytics."
     ),
     lifespan=lifespan,
 )
@@ -93,6 +94,7 @@ app.include_router(expenses.router)
 app.include_router(receipts.router)
 app.include_router(receivables.router)
 app.include_router(payables.router)
+app.include_router(loans.router)
 app.include_router(ledgers.router)
 app.include_router(dashboard.router)
 

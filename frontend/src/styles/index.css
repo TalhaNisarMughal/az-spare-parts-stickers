@@ -2485,3 +2485,212 @@ table .role-user {
 .recv-history .entry-tag {
   white-space: nowrap;
 }
+
+/* ===================================================================== */
+/* Loans — personal cash lent / borrowed, and their reminders            */
+/* ===================================================================== */
+.nav-badge {
+  margin-left: auto;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 99px;
+  background: var(--open);
+  color: #fff;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.nav-badge--overdue {
+  background: var(--danger);
+}
+
+.loan-direction {
+  flex-wrap: wrap;
+  margin-bottom: 4px;
+}
+.loan-pill {
+  flex: 1 1 200px;
+  border-radius: var(--radius-sm);
+  padding: 10px 14px;
+  cursor: pointer;
+  background: #fff;
+}
+.loan-pill span {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.loan-pill small {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+}
+.loan-pill.is-on.loan-pill--given {
+  background: var(--closed-bg);
+  border-color: var(--closed);
+  color: var(--closed);
+}
+.loan-pill.is-on.loan-pill--taken {
+  background: var(--open-bg);
+  border-color: var(--open);
+  color: var(--open);
+}
+
+.loan-chip {
+  display: inline-block;
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 2px 9px;
+  border-radius: 99px;
+  border: 1px solid;
+  white-space: nowrap;
+}
+.loan-chip--given {
+  color: var(--closed);
+  background: var(--closed-bg);
+  border-color: var(--closed-line);
+}
+.loan-chip--taken {
+  color: var(--open);
+  background: var(--open-bg);
+  border-color: var(--open-line);
+}
+
+/* Overdue rows: red edge, like open (amber) and closed (green). */
+.ledger-row--overdue {
+  background: var(--danger-bg);
+}
+.ledger-row--overdue td {
+  border-bottom-color: #f3c9c5;
+}
+.ledger-row--overdue td:first-child {
+  border-left-color: var(--danger);
+}
+.ledger-row--overdue:hover {
+  background: #fbe0dd;
+}
+.status-chip--overdue {
+  color: var(--danger);
+  background: #fff;
+  border-color: #f3c9c5;
+}
+.legend--overdue::before {
+  background: var(--danger-bg);
+  border-color: var(--danger);
+}
+
+.reminder-when {
+  font-size: 12px;
+  font-weight: 600;
+}
+.reminder-when--overdue {
+  color: var(--danger);
+}
+.reminder-when--due_soon {
+  color: var(--open);
+}
+.reminder-when--none,
+.reminder-when--ok {
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.reminder-card {
+  border-left: 4px solid var(--open);
+}
+.reminder-card--overdue {
+  border-left-color: var(--danger);
+}
+.reminder-card .card-title-row h2 {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.reminder-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+.reminder-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 9px 2px;
+  border-bottom: 1px dashed var(--line);
+  font-size: 14px;
+}
+.reminder-item:last-child {
+  border-bottom: none;
+}
+.reminder-item--overdue .link-btn {
+  color: var(--danger);
+}
+
+.loan-due-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 9px 13px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: #fdfdfb;
+  font-size: 13.5px;
+  margin-bottom: 12px;
+}
+.loan-due-line--overdue {
+  background: var(--danger-bg);
+  border-color: #f3c9c5;
+  color: var(--danger);
+}
+.loan-due-line--due_soon {
+  background: var(--open-bg);
+  border-color: var(--open-line);
+  color: var(--open);
+}
+.loan-due-line--closed {
+  background: var(--closed-bg);
+  border-color: var(--closed-line);
+  color: var(--closed);
+}
+.loan-detail-actions {
+  display: inline-flex;
+  gap: 6px;
+}
+.btn-danger-text {
+  color: var(--danger);
+}
+.loan-note {
+  margin: -4px 0 12px;
+}
+.loan-repay-form {
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: #fdfdfb;
+  margin-bottom: 16px;
+}
+
+/* Dashboard: personal loans panel sits apart from the business figures. */
+.dash-loans {
+  border-left: 4px solid var(--navy);
+}
+.dash-loans .reminder-item {
+  font-size: 13.5px;
+}
+.dash-loans-foot {
+  display: flex;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+  font-size: 13px;
+  color: var(--muted);
+}

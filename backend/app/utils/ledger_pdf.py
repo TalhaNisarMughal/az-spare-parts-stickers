@@ -996,3 +996,238 @@ def supplier_ledger_pdf(data: dict) -> bytes:
 
     doc.build(story, onFirstPage=_page_furniture, onLaterPages=_page_furniture)
     return buf.getvalue()
+
+
+def purchase_ledger_pdf(data: dict) -> bytes:
+    """Every lot bought — across all suppliers or one — as one running account."""
+    s = data["summary"]
+    sup = data.get("supplier")
+    scope = data["scope"]
+    buf = io.BytesIO()
+    doc = new_doc(buf, f"Purchase Ledger — {scope}")
+
+    if sup:
+        who = (
+            f"<b>{sup['name']}</b>"
+            + (f"<br/>Phone: {sup['phone']}" if sup.get("phone") else "")
+            + (f"<br/>{sup['address']}" if sup.get("address") else "")
+        )
+    else:
+        who = (
+            f"<b>All suppliers</b><br/>{s['all_time_suppliers']} supplier(s) bought from<br/>"
+            f"{s['all_time_purchases']} purchase(s) all time"
+        )
+
+    story = [
+        header_band("Purchase Ledger", scope, "Balance Owed", money(s["outstanding"])),
+        Spacer(1, 4 * mm),
+        meta_block(
+            [
+                ("SCOPE", who),
+                (
+                    "HISTORY",
+                    f"First purchase: {fmt_day(s.get('first_purchase'))}<br/>"
+                    f"Last purchase: {fmt_day(s.get('last_purchase'))}<br/>"
+                    f"Purchases: {s['all_time_purchases']} "
+                    f"({s['open_purchases']} owed · {s['closed_purchases']} paid)<br/>"
+                    f"Units all time: {s['all_time_units']}",
+                ),
+                (
+                    "REPORT FILTERS",
+                    filter_line(data.get("filters", {}))
+                    + f"<br/>Rows in this report: {len(data['entries'])}",
+                ),
+            ]
+        ),
+        Spacer(1, 4 * mm),
+        stat_tiles(
+            [
+                ("Opening balance", money(data["opening_balance"]), "#0C2049"),
+                ("Bought in period", money(s["period_bought"]), "#1D5BD8"),
+                ("Paid in period", money(s["period_paid"]), "#067647"),
+                ("Units · Purchases", f"{s['period_units']} · {s['period_purchases']}", "#0C2049"),
+                (
+                    "Balance owed",
+                    money(s["outstanding"]),
+                    "#B45309" if Decimal(str(s["outstanding"])) > 0 else "#067647",
+                ),
+            ]
+        ),
+    ]
+
+    story += section(
+        "Running Account",
+        "Purchases are debits (what the shop owes), payments are credits. The Balance column is "
+        "the true amount owed to the suppliers in scope at that moment, across the whole history.",
+    )
+    entries = data["entries"]
+    if not entries:
+        story.append(empty_note("No purchases or payments in this period."))
+    else:
+        rows = [
+            [
+                Paragraph("—", CELL),
+                Paragraph("", CELL),
+                Paragraph("<b>Opening balance</b>", CELL),
+                Paragraph("", CELL),
+                Paragraph("", CELL_R),
+                Paragraph("", CELL_R),
+                Paragraph("", CELL_R),
+                Paragraph(f"<b>{money(data['opening_balance'])}</b>", CELL_BR),
+            ]
+        ]
+        for e in entries:
+            is_p = e["kind"] == "purchase"
+            rows.append(
+                [
+                    fmt_day(e["date"]),
+                    Paragraph(e["supplier_name"] or "—", CELL),
+                    Paragraph(("<b>PURCHASE</b> " if is_p else "<b>PAYMENT</b> ") + (e["particulars"] or ""), CELL),
+                    f"#{e['purchase_id']}",
+                    str(e["units"]) if e["units"] else "—",
+                    money(e["debit"]) if e["debit"] else "—",
+                    Paragraph(
+                        f'<font color="#067647">{money(e["credit"])}</font>' if e["credit"] else "—",
+                        CELL_R,
+                    ),
+                    Paragraph(f"<b>{money(e['balance'])}</b>", CELL_BR),
+                ]
+            )
+        story.append(
+            data_table(
+                ["Date", "Supplier", "Particulars", "No.", "Qty", "Debit (owed)", "Credit (paid)", "Balance"],
+                rows,
+                [26 * mm, 42 * mm, 78 * mm, 16 * mm, 13 * mm, 32 * mm, 32 * mm, 34 * mm],
+                right={4, 5, 6, 7},
+                total_row=[
+                    "",
+                    "",
+                    "TOTAL FOR PERIOD",
+                    "",
+                    str(s["period_units"]),
+                    money(s["period_bought"]),
+                    money(s["period_paid"]),
+                    money(s["outstanding"]),
+                ],
+            )
+        )
+
+    by_day = data.get("by_day") or []
+    if len(by_day) > 1:
+        story += section("Day by Day — what was bought on each date")
+        rows = [
+            [fmt_day(f"{d['day']}T00:00:00"), str(d["purchases"]), str(d["suppliers"]), str(d["units"]), money(d["bought"]), money(d["paid"])]
+            for d in by_day
+        ]
+        story.append(
+            data_table(
+                ["Date", "Purchases", "Suppliers", "Units", "Bought", "Paid"],
+                rows,
+                [50 * mm, 36 * mm, 36 * mm, 36 * mm, 57 * mm, 58 * mm],
+                right={1, 2, 3, 4, 5},
+                total_row=[
+                    "TOTAL",
+                    str(sum(d["purchases"] for d in by_day)),
+                    "",
+                    str(sum(d["units"] for d in by_day)),
+                    money(sum(Decimal(str(d["bought"])) for d in by_day)),
+                    money(sum(Decimal(str(d["paid"])) for d in by_day)),
+                ],
+            )
+        )
+
+    by_sup = data.get("by_supplier") or []
+    if not sup and by_sup:
+        story += section("By Supplier — for this period")
+        rows = [
+            [
+                Paragraph(t["supplier_name"], CELL),
+                str(t["purchases"]),
+                str(t["units"]),
+                money(t["bought"]),
+                money(t["paid_in_period"]),
+                Paragraph(
+                    f'<font color="{"#B45309" if t["remaining_on_these"] > 0 else "#067647"}">'
+                    f'{money(t["remaining_on_these"])}</font>',
+                    CELL_R,
+                ),
+            ]
+            for t in by_sup
+        ]
+        story.append(
+            data_table(
+                ["Supplier", "Purchases", "Units", "Bought", "Paid in period", "Still owed on these"],
+                rows,
+                [88 * mm, 30 * mm, 30 * mm, 42 * mm, 42 * mm, 41 * mm],
+                right={1, 2, 3, 4, 5},
+                total_row=[
+                    "TOTAL",
+                    str(sum(t["purchases"] for t in by_sup)),
+                    str(sum(t["units"] for t in by_sup)),
+                    money(sum(Decimal(str(t["bought"])) for t in by_sup)),
+                    money(sum(Decimal(str(t["paid_in_period"])) for t in by_sup)),
+                    money(sum(Decimal(str(t["remaining_on_these"])) for t in by_sup)),
+                ],
+            )
+        )
+
+    purchases = data.get("purchases") or []
+    if purchases:
+        story += section("Purchase Detail — every lot in this period")
+        rows = []
+        for p in purchases:
+            rows.append(
+                [
+                    fmt_day(p["purchase_date"]),
+                    f"#{p['id']}",
+                    Paragraph(p["supplier_name"] or "—", CELL),
+                    Paragraph(p["item_name"], CELL),
+                    str(p["qty"]),
+                    money(p["cost_price"]),
+                    money(p["total_cost"]),
+                    money(p["paid_amount"]),
+                    Paragraph(
+                        f'<font color="{"#B45309" if p["remaining_balance"] > 0 else "#067647"}">'
+                        f'{money(p["remaining_balance"])}</font>',
+                        CELL_R,
+                    ),
+                    p["status"].upper(),
+                    Paragraph(p["note"] or "—", CELL),
+                ]
+            )
+        story.append(
+            data_table(
+                ["Date", "No.", "Supplier", "Item", "Qty", "Cost / unit", "Total", "Paid", "Remaining", "Status", "Note"],
+                rows,
+                [24 * mm, 13 * mm, 38 * mm, 48 * mm, 12 * mm, 22 * mm, 25 * mm, 23 * mm, 25 * mm, 16 * mm, 27 * mm],
+                right={4, 5, 6, 7, 8},
+            )
+        )
+
+    top = data.get("top_items") or []
+    if top:
+        story += section("Items Bought — summary for this period")
+        rows = [
+            [Paragraph(t["item_name"], CELL), t["stock_barcode"], str(t["qty"]), str(t["lots"]), str(t["suppliers"]), money(t["avg_cost"]), money(t["amount"])]
+            for t in top
+        ]
+        story.append(
+            data_table(
+                ["Item", "Barcode", "Total Qty", "Lots", "Suppliers", "Avg cost / unit", "Amount"],
+                rows,
+                [78 * mm, 42 * mm, 25 * mm, 22 * mm, 24 * mm, 38 * mm, 44 * mm],
+                right={2, 3, 4, 5, 6},
+                total_row=[
+                    "TOTAL",
+                    "",
+                    str(sum(t["qty"] for t in top)),
+                    str(sum(t["lots"] for t in top)),
+                    "",
+                    "",
+                    money(sum(Decimal(str(t["amount"])) for t in top)),
+                ],
+            )
+        )
+
+    doc.build(story, onFirstPage=_page_furniture, onLaterPages=_page_furniture)
+    return buf.getvalue()

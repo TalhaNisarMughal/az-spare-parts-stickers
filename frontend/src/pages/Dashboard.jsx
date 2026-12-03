@@ -1,4 +1,4 @@
-import { ArrowDownRight, ArrowUpRight, Eye, EyeOff, Minus } from 'lucide-react'
+import { AlarmClock, ArrowDownRight, ArrowUpRight, Eye, EyeOff, Minus } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
@@ -12,7 +12,9 @@ import {
   YAxis,
 } from 'recharts'
 import api, { apiError, fmtDay, fmtMoney, isoDay, tzOffset } from '../api/client'
+import { dueLabel, fmtDue } from '../components/loans/LoanDetailModal'
 import { useToast } from '../context/ToastContext'
+import { useLoanReminders } from '../hooks/useLoanReminders'
 
 // Series colours — validated as a categorical set in this order (blue, green,
 // purple, amber) so adjacent lines stay apart under colour-blindness.
@@ -97,6 +99,7 @@ export default function Dashboard() {
   const [series, setSeries] = useState([])
   const [granularity, setGranularity] = useState('month')
   const [loading, setLoading] = useState(true)
+  const loans = useLoanReminders(true) // personal loans: shown apart from the business figures
 
   const [dateFrom, dateTo] = useMemo(
     () => (period === 'custom' ? custom : PERIODS.find((p) => p.key === period).range()),
@@ -238,6 +241,41 @@ export default function Dashboard() {
             <StatCard label="Stock value (at cost)" value={a.stock_value_cost} hidden={hidden}
               sub={`${a.units_in_stock} units · worth ${money(a.stock_value_price)} at selling price${a.items_without_cost ? ` · ${a.items_without_cost} item(s) missing cost` : ''}`} />
             <StatCard label="Customers · Items" value={`${a.customers} · ${a.stock_items}`} money={false} sub={`${a.suppliers} supplier(s)`} />
+          </div>
+
+          {/* ---------------- personal loans (not part of the business) ---------------- */}
+          <div className="card dash-loans">
+            <div className="card-title-row">
+              <div>
+                <h2>Personal loans <span className="td-muted">· kept apart from the business figures</span></h2>
+                <p className="page-sub">Cash you lent or borrowed privately. These amounts are not in the sales, profit or cash figures above.</p>
+              </div>
+              <button className="btn btn-secondary btn-sm" onClick={() => navigate('/loans')}>Open Loans</button>
+            </div>
+            {loans.count === 0 ? (
+              <p className="empty-note">
+                {loans.open_loans ? 'No loan is overdue or due in the next week.' : 'No open personal loans.'}
+              </p>
+            ) : (
+              <ul className="reminder-list">
+                {[...loans.overdue, ...loans.due_soon].slice(0, 6).map((l) => (
+                  <li key={l.id} className={`reminder-item reminder-item--${l.reminder}`}>
+                    <AlarmClock size={15} className={`reminder-when--${l.reminder}`} />
+                    <button className="link-btn td-strong" onClick={() => navigate('/loans')}>{l.person_name}</button>
+                    <span className={`loan-chip loan-chip--${l.direction}`}>{l.direction === 'given' ? 'owes you' : 'you owe'}</span>
+                    <Money v={l.remaining_balance} hidden={hidden} className="td-strong" />
+                    <span className={`reminder-when reminder-when--${l.reminder}`}>{dueLabel(l)}</span>
+                    <span className="td-muted">· return by {fmtDue(l.due_date)}</span>
+                  </li>
+                ))}
+                {loans.count > 6 && <li className="reminder-item td-muted">and {loans.count - 6} more…</li>}
+              </ul>
+            )}
+            <div className="dash-loans-foot">
+              <span>People owe you <Money v={loans.they_owe_you || 0} hidden={hidden} className="td-strong" /></span>
+              <span>You owe people <Money v={loans.you_owe_them || 0} hidden={hidden} className="td-strong" /></span>
+              <span>{loans.open_loans || 0} open loan(s) · {loans.overdue_count} overdue · {loans.due_soon_count} due within {loans.remind_days} days</span>
+            </div>
           </div>
 
           {/* ---------------- trend ---------------- */}

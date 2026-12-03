@@ -7,6 +7,7 @@ import Customers from './pages/Customers'
 import Dashboard from './pages/Dashboard'
 import Expenses from './pages/Expenses'
 import Ledgers from './pages/Ledgers'
+import Loans from './pages/Loans'
 import Login from './pages/Login'
 import Payables from './pages/Payables'
 import Receivables from './pages/Receivables'
@@ -64,6 +65,14 @@ export default function App() {
                 element={
                   <RequireAdmin>
                     <Payables />
+                  </RequireAdmin>
+                }
+              />
+              <Route
+                path="/loans"
+                element={
+                  <RequireAdmin>
+                    <Loans />
                   </RequireAdmin>
                 }
               />

@@ -3,6 +3,7 @@ import {
   BookOpen,
   ChevronDown,
   HandCoins,
+  Handshake,
   LayoutDashboard,
   LogOut,
   Menu,
@@ -16,6 +17,7 @@ import {
 import { useEffect, useRef, useState } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
+import { useLoanReminders } from '../hooks/useLoanReminders'
 import Avatar from './Avatar'
 
 const ROLE_LABEL = { admin: 'Admin', user: 'Staff' }
@@ -47,6 +49,7 @@ export default function Layout() {
   }
 
   const admin = user?.role === 'admin'
+  const reminders = useLoanReminders(admin)
 
   return (
     <div className="shell">
@@ -92,6 +95,19 @@ export default function Layout() {
           {admin && (
             <NavLink to="/expenses" className="nav-link">
               <Wallet size={19} /> Expenses
+            </NavLink>
+          )}
+          {admin && (
+            <NavLink to="/loans" className="nav-link">
+              <Handshake size={19} /> Loans
+              {reminders.count > 0 && (
+                <span
+                  className={`nav-badge ${reminders.overdue_count > 0 ? 'nav-badge--overdue' : ''}`}
+                  title={`${reminders.overdue_count} overdue · ${reminders.due_soon_count} due soon`}
+                >
+                  {reminders.count}
+                </span>
+              )}
             </NavLink>
           )}
           <NavLink to="/settings" className="nav-link">

@@ -8,6 +8,7 @@ from .supplier import Supplier
 from .purchase import Purchase, PurchasePayment
 from .expense import Expense
 from .settlement import Settlement, SupplierSettlement
+from .loan import Loan, LoanPayment
 
 __all__ = [
     "User",
@@ -24,4 +25,6 @@ __all__ = [
     "Expense",
     "Settlement",
     "SupplierSettlement",
+    "Loan",
+    "LoanPayment",
 ]

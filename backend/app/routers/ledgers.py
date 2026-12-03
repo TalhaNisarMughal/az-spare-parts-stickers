@@ -13,6 +13,9 @@ Three read-only analytical views over the same bill data:
   what quantity, on what date, and what it earned.
 * **Supplier ledger** (admin only) — the mirror image of the customer ledger:
   purchases are what the shop owes, payments are what it has handed over.
+* **Purchase ledger** (admin only) — every lot of stock ever bought, across all
+  suppliers or for one, in one running account: filter to a single day, a
+  month or a supplier to answer "what did I buy, from whom, and when".
 
 Money note: payments are recorded per *bill*, not per line item. So the
 paid/outstanding figures on an item or salesman line are the line's
@@ -33,6 +36,7 @@ from ..models import Bill, BillItem, Customer, Purchase, Stock, Supplier, User
 from ..utils.ledger_pdf import (
     customer_ledger_pdf,
     item_ledger_pdf,
+    purchase_ledger_pdf,
     salesman_ledger_pdf,
     supplier_ledger_pdf,
 )
@@ -1156,6 +1160,334 @@ def supplier_ledger(
     return build_supplier_ledger(db, id, date_from, date_to, status, q, tz_offset)
 
 
+
+# --------------------------------------------------------- purchase ledger
+def build_purchase_ledger(
+    db: Session,
+    supplier_id: int | None,
+    date_from: str | None,
+    date_to: str | None,
+    status: str | None,
+    q: str | None,
+    tz_offset: int,
+) -> dict:
+    """Every lot of stock bought, in one chronological running account.
+
+    Across all suppliers by default, or narrowed to one. Purchases are debits
+    (what the shop owes), payments are credits; the Balance column is the
+    total owed to the suppliers in scope at that moment. The date filter can
+    be a single day (From = To) to answer "what did I buy on that date".
+    """
+    supplier = None
+    if supplier_id is not None:
+        supplier = db.get(Supplier, supplier_id)
+        if not supplier:
+            raise HTTPException(404, "Supplier was not found.")
+
+    start, end = parse_window(date_from, date_to, tz_offset)
+    offset = timedelta(minutes=tz_offset)
+
+    query = db.query(Purchase).options(
+        joinedload(Purchase.payments),
+        joinedload(Purchase.stock),
+        joinedload(Purchase.supplier),
+        joinedload(Purchase.receipt),
+    )
+    if supplier_id is not None:
+        query = query.filter(Purchase.supplier_id == supplier_id)
+    purchases = query.order_by(Purchase.purchase_date, Purchase.id).all()
+
+    def sup_name(p: Purchase) -> str:
+        return p.supplier.name if p.supplier else f"Supplier #{p.supplier_id}"
+
+    events = []
+    for p in purchases:
+        item_name = p.stock.stock_name if p.stock else p.stock_barcode
+        base = {
+            "_p": p,
+            "purchase_id": p.id,
+            "supplier_id": p.supplier_id,
+            "supplier_name": sup_name(p),
+            "stock_barcode": p.stock_barcode,
+            "item_name": item_name,
+            "status": p.status,
+        }
+        events.append(
+            {
+                **base,
+                "kind": "purchase",
+                "_dt": p.purchase_date,
+                "_seq": 0,
+                "date": iso(p.purchase_date),
+                "particulars": f"{item_name} x{p.qty} @ Rs {d2(p.cost_price)}",
+                "units": p.qty,
+                "debit": f2(p.total_cost),
+                "credit": 0.0,
+                "note": p.note,
+                "receipt_id": p.receipt_id,
+            }
+        )
+        for pay in p.payments:
+            events.append(
+                {
+                    **base,
+                    "kind": "payment",
+                    "_dt": pay.payment_date,
+                    "_seq": 1,
+                    "date": iso(pay.payment_date),
+                    "particulars": pay.note or "Payment made",
+                    "units": None,
+                    "debit": 0.0,
+                    "credit": f2(pay.amount),
+                    "note": pay.note,
+                    "receipt_id": None,
+                }
+            )
+
+    events.sort(key=lambda e: (e["_dt"], e["_seq"], e["purchase_id"]))
+
+    running = ZERO
+    opening = ZERO
+    for e in events:
+        running += d2(e["debit"]) - d2(e["credit"])
+        e["balance"] = f2(running)
+        if start and e["_dt"] < start:
+            opening = running
+    closing = running
+
+    needle = (q or "").strip().lower()
+
+    def matches(e) -> bool:
+        if not in_window(e["_dt"], start, end):
+            return False
+        if status and e["status"] != status:
+            return False
+        if needle:
+            hay = " ".join(
+                [
+                    str(e["purchase_id"]),
+                    e["supplier_name"] or "",
+                    e["particulars"] or "",
+                    e["item_name"] or "",
+                    e["stock_barcode"] or "",
+                    e["note"] or "",
+                ]
+            ).lower()
+            if needle not in hay:
+                return False
+        return True
+
+    rows = [e for e in events if matches(e)]
+    purchase_rows = [e for e in rows if e["kind"] == "purchase"]
+    payment_rows = [e for e in rows if e["kind"] == "payment"]
+    shown_purchases = [e["_p"] for e in purchase_rows]
+    period_bought = sum((d2(e["debit"]) for e in purchase_rows), ZERO)
+    period_paid = sum((d2(e["credit"]) for e in payment_rows), ZERO)
+
+    # Breakdown by supplier for the rows shown.
+    by_sup: dict[int, dict] = {}
+    for e in purchase_rows:
+        p = e["_p"]
+        t = by_sup.setdefault(
+            p.supplier_id,
+            {
+                "supplier_id": p.supplier_id,
+                "supplier_name": e["supplier_name"],
+                "purchases": 0,
+                "units": 0,
+                "bought": ZERO,
+                "paid_on_these": ZERO,
+                "remaining_on_these": ZERO,
+                "paid_in_period": ZERO,
+            },
+        )
+        t["purchases"] += 1
+        t["units"] += p.qty
+        t["bought"] += d2(p.total_cost)
+        t["paid_on_these"] += d2(p.paid_amount)
+        t["remaining_on_these"] += d2(p.remaining_balance)
+    for e in payment_rows:
+        p = e["_p"]
+        t = by_sup.setdefault(
+            p.supplier_id,
+            {
+                "supplier_id": p.supplier_id,
+                "supplier_name": e["supplier_name"],
+                "purchases": 0,
+                "units": 0,
+                "bought": ZERO,
+                "paid_on_these": ZERO,
+                "remaining_on_these": ZERO,
+                "paid_in_period": ZERO,
+            },
+        )
+        t["paid_in_period"] += d2(e["credit"])
+    by_supplier = sorted(
+        (
+            {
+                **t,
+                "bought": f2(t["bought"]),
+                "paid_on_these": f2(t["paid_on_these"]),
+                "remaining_on_these": f2(t["remaining_on_these"]),
+                "paid_in_period": f2(t["paid_in_period"]),
+            }
+            for t in by_sup.values()
+        ),
+        key=lambda t: t["bought"],
+        reverse=True,
+    )
+
+    # Breakdown by item for the purchases shown.
+    item_totals: dict[str, dict] = {}
+    for p in shown_purchases:
+        name = p.stock.stock_name if p.stock else p.stock_barcode
+        t = item_totals.setdefault(
+            p.stock_barcode,
+            {
+                "stock_barcode": p.stock_barcode,
+                "item_name": name,
+                "qty": 0,
+                "amount": ZERO,
+                "lots": 0,
+                "suppliers": set(),
+            },
+        )
+        t["qty"] += p.qty
+        t["amount"] += d2(p.total_cost)
+        t["lots"] += 1
+        t["suppliers"].add(p.supplier_id)
+    top_items = sorted(
+        (
+            {
+                **{k: v for k, v in t.items() if k != "suppliers"},
+                "suppliers": len(t["suppliers"]),
+                "amount": f2(t["amount"]),
+                "avg_cost": f2(t["amount"] / t["qty"]) if t["qty"] else 0.0,
+            }
+            for t in item_totals.values()
+        ),
+        key=lambda t: t["amount"],
+        reverse=True,
+    )
+
+    # Breakdown by local calendar day — "what did I buy on each date".
+    days: dict[str, dict] = {}
+    for p in shown_purchases:
+        day = (p.purchase_date - offset).date().isoformat()
+        t = days.setdefault(
+            day,
+            {"day": day, "purchases": 0, "units": 0, "bought": ZERO, "suppliers": set(), "paid": ZERO},
+        )
+        t["purchases"] += 1
+        t["units"] += p.qty
+        t["bought"] += d2(p.total_cost)
+        t["suppliers"].add(p.supplier_id)
+    for e in payment_rows:
+        day = (e["_dt"] - offset).date().isoformat()
+        t = days.setdefault(
+            day,
+            {"day": day, "purchases": 0, "units": 0, "bought": ZERO, "suppliers": set(), "paid": ZERO},
+        )
+        t["paid"] += d2(e["credit"])
+    by_day = sorted(
+        (
+            {
+                **{k: v for k, v in t.items() if k != "suppliers"},
+                "suppliers": len(t["suppliers"]),
+                "bought": f2(t["bought"]),
+                "paid": f2(t["paid"]),
+            }
+            for t in days.values()
+        ),
+        key=lambda t: t["day"],
+        reverse=True,
+    )
+
+    shown = [
+        {
+            "id": p.id,
+            "purchase_date": iso(p.purchase_date),
+            "supplier_id": p.supplier_id,
+            "supplier_name": sup_name(p),
+            "stock_barcode": p.stock_barcode,
+            "item_name": p.stock.stock_name if p.stock else p.stock_barcode,
+            "qty": p.qty,
+            "cost_price": f2(p.cost_price),
+            "total_cost": f2(p.total_cost),
+            "paid_amount": f2(p.paid_amount),
+            "remaining_balance": f2(p.remaining_balance),
+            "status": p.status,
+            "note": p.note,
+            "receipt_id": p.receipt_id,
+        }
+        for p in shown_purchases
+    ]
+
+    for e in events:
+        e.pop("_dt", None)
+        e.pop("_seq", None)
+        e.pop("_p", None)
+
+    all_suppliers = {p.supplier_id for p in purchases}
+    return {
+        "supplier": (
+            {
+                "id": supplier.id,
+                "name": supplier.name,
+                "phone": supplier.phone,
+                "address": supplier.address,
+                "notes": supplier.notes,
+                "created_at": iso(supplier.created_at),
+            }
+            if supplier
+            else None
+        ),
+        "scope": supplier.name if supplier else "All suppliers",
+        "filters": {"date_from": date_from, "date_to": date_to, "status": status, "q": q},
+        "opening_balance": f2(opening),
+        "closing_balance": f2(closing),
+        "summary": {
+            "period_purchases": len(purchase_rows),
+            "period_payments": len(payment_rows),
+            "period_units": sum(e["units"] or 0 for e in purchase_rows),
+            "period_bought": f2(period_bought),
+            "period_paid": f2(period_paid),
+            "period_remaining": f2(sum((d2(p.remaining_balance) for p in shown_purchases), ZERO)),
+            "period_suppliers": len(by_sup),
+            "period_items": len(item_totals),
+            "period_days": len(days),
+            "all_time_purchases": len(purchases),
+            "all_time_units": sum(p.qty for p in purchases),
+            "all_time_bought": f2(sum((d2(p.total_cost) for p in purchases), ZERO)),
+            "all_time_paid": f2(sum((d2(p.paid_amount) for p in purchases), ZERO)),
+            "all_time_suppliers": len(all_suppliers),
+            "outstanding": f2(closing),
+            "open_purchases": sum(1 for p in purchases if p.status == "open"),
+            "closed_purchases": sum(1 for p in purchases if p.status == "closed"),
+            "first_purchase": iso(purchases[0].purchase_date) if purchases else None,
+            "last_purchase": iso(purchases[-1].purchase_date) if purchases else None,
+        },
+        "entries": rows,
+        "purchases": shown,
+        "by_supplier": by_supplier,
+        "by_day": by_day,
+        "top_items": top_items,
+    }
+
+
+@router.get("/purchases", dependencies=[Depends(require_admin)])
+def purchase_ledger(
+    supplier_id: int | None = Query(None, description="Narrow to one supplier; omit for all"),
+    date_from: str | None = Query(None, description="YYYY-MM-DD (local)"),
+    date_to: str | None = Query(None, description="YYYY-MM-DD (local)"),
+    status: str | None = Query(None, pattern="^(open|closed)$"),
+    q: str | None = None,
+    tz_offset: int = Query(0),
+    db: Session = Depends(get_db),
+):
+    return build_purchase_ledger(db, supplier_id, date_from, date_to, status, q, tz_offset)
+
+
 # ---------------------------------------------------------------- pdf views
 def _pdf_response(payload: bytes, filename: str) -> Response:
     """Ledger PDFs are built per request (they depend on the active filters),
@@ -1245,3 +1577,17 @@ def supplier_ledger_pdf_view(
     return _pdf_response(
         supplier_ledger_pdf(data), f"supplier-ledger-{_slug(data['supplier']['name'])}.pdf"
     )
+
+
+@router.get("/purchases/pdf", dependencies=[Depends(require_admin)])
+def purchase_ledger_pdf_view(
+    supplier_id: int | None = None,
+    date_from: str | None = None,
+    date_to: str | None = None,
+    status: str | None = Query(None, pattern="^(open|closed)$"),
+    q: str | None = None,
+    tz_offset: int = Query(0),
+    db: Session = Depends(get_db),
+):
+    data = build_purchase_ledger(db, supplier_id, date_from, date_to, status, q, tz_offset)
+    return _pdf_response(purchase_ledger_pdf(data), f"purchase-ledger-{_slug(data['scope'])}.pdf")

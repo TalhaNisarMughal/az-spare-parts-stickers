@@ -226,3 +226,47 @@ ALTER TABLE stock      ADD COLUMN IF NOT EXISTS cost_price NUMERIC(12,2);
 ALTER TABLE bill_items ADD COLUMN IF NOT EXISTS cost_price NUMERIC(12,2);
 -- bills.receipt_id: optional sales receipt handed to the customer
 ALTER TABLE bills      ADD COLUMN IF NOT EXISTS receipt_id INTEGER REFERENCES receipts(id);
+
+-- ============================================================================
+-- Added in v3: personal cash loans (kept apart from the business books).
+-- ============================================================================
+
+-- ------------------------------------------------------------------- loans
+-- direction 'given' = the owner lent cash (they owe the owner)
+-- direction 'taken' = the owner borrowed cash (the owner owes them)
+-- due_date is the agreed return day; it drives the in-app reminders.
+CREATE TABLE IF NOT EXISTS loans (
+    id                SERIAL PRIMARY KEY,
+    direction         VARCHAR(10)  NOT NULL CHECK (direction IN ('given','taken')),
+    person_name       VARCHAR(255) NOT NULL,
+    person_phone      VARCHAR(50),
+    amount            NUMERIC(14,2) NOT NULL CHECK (amount > 0),
+    repaid_amount     NUMERIC(14,2) NOT NULL DEFAULT 0,
+    remaining_balance NUMERIC(14,2) NOT NULL DEFAULT 0,
+    status            VARCHAR(10)  NOT NULL DEFAULT 'open'
+                      CHECK (status IN ('open','closed')),
+    loan_date         TIMESTAMP NOT NULL DEFAULT (NOW() AT TIME ZONE 'utc'),
+    due_date          DATE,
+    note              TEXT,
+    created_by        VARCHAR(255),
+    created_at        TIMESTAMP NOT NULL DEFAULT (NOW() AT TIME ZONE 'utc'),
+    last_modified     TIMESTAMP NOT NULL DEFAULT (NOW() AT TIME ZONE 'utc')
+);
+
+CREATE INDEX IF NOT EXISTS idx_loans_direction ON loans(direction);
+CREATE INDEX IF NOT EXISTS idx_loans_person    ON loans(person_name);
+CREATE INDEX IF NOT EXISTS idx_loans_status    ON loans(status);
+CREATE INDEX IF NOT EXISTS idx_loans_date      ON loans(loan_date);
+CREATE INDEX IF NOT EXISTS idx_loans_due       ON loans(due_date);
+
+-- ----------------------------------------------------------- loan_payments
+-- Every repayment against a loan, in either direction.
+CREATE TABLE IF NOT EXISTS loan_payments (
+    id           SERIAL PRIMARY KEY,
+    loan_id      INTEGER NOT NULL REFERENCES loans(id) ON DELETE CASCADE,
+    amount       NUMERIC(14,2) NOT NULL CHECK (amount > 0),
+    payment_date TIMESTAMP NOT NULL DEFAULT (NOW() AT TIME ZONE 'utc'),
+    note         TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_loan_payments_loan ON loan_payments(loan_id);
